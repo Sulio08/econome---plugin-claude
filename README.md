@@ -108,3 +108,7 @@ Type-check with the plugin type stubs (generated into `.claude-plugin/types/`, n
 ```
 npx tsc -p tsconfig.json
 ```
+
+## Author
+
+[Sulio08](https://github.com/Sulio08)
