@@ -1,0 +1,24 @@
+# Generated type stubs (rebuilt locally by the plugin tooling)
+.claude-plugin/types/
+
+# Backups and editor leftovers
+*.bak
+*.orig
+*.swp
+*~
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local data, logs, secrets
+*.log
+.env
+.env.*
+node_modules/
+store/
+*.local.json
+.claude/settings.local.json

@@ -1,0 +1,12 @@
+{
+  "name": "econome",
+  "owner": { "name": "econome" },
+  "plugins": [
+    {
+      "name": "econome",
+      "source": "./",
+      "description": "Passive token savings for Claude Code: terse replies, adaptive effort, on-demand tools, cheaper subagents, journal compaction, compact memory.",
+      "version": "0.4.0"
+    }
+  ]
+}
