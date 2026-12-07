@@ -38,6 +38,10 @@ type Cfg = {
   jours: number
   // Cheaper models for subagents that name none.
   agents: OnOff
+  // Past `echanges` exchanges in a session, ask the model to hand searches,
+  // multi-file reads and checks to cheaper subagents.
+  deleguer: OnOff
+  echanges: number
 }
 const DEFAULT_CFG: Cfg = {
   style: 'ultra',
@@ -49,6 +53,8 @@ const DEFAULT_CFG: Cfg = {
   outils: 'auto',
   jours: 7,
   agents: 'auto',
+  deleguer: 'auto',
+  echanges: 15,
 }
 
 const STYLE_BASE = `econome reply style (saves tokens; every fact stays):
@@ -269,6 +275,7 @@ type Stats = {
   compactions: number
   compactSavedTok: number
   agentsCheap: number
+  delegNotices: number
   reuseTok: number
 }
 type UsageRow = { steps: number; out: number; ctx: number }
@@ -281,6 +288,7 @@ const EMPTY_STATS: Stats = {
   compactions: 0,
   compactSavedTok: 0,
   agentsCheap: 0,
+  delegNotices: 0,
   reuseTok: 0,
 }
 // Weighted cost, in Opus input-token units: input 1, cache read 0.1, cache
@@ -317,6 +325,13 @@ let isReady = false
 let lastSections: { id: string; chars: number }[] = []
 // Whether the latest prompt of the main conversation looked simple.
 let lastSimple = false
+// Exchanges in this session, and whether the delegation note is in context.
+let exchanges = 0
+let delegShown = false
+const DELEG_NOTE = `econome délégation (session longue: chaque appel d'outil ici renvoie tout le contexte):
+- Recherches, lectures de plusieurs fichiers, pages web, vérifications et revues de 3+ appels: confie-les à un sous-agent (Agent, subagent_type Explore pour chercher, general-purpose sinon), sans paramètre model: econome le passe sur un modèle moins cher.
+- Brief précis et autonome (fichiers, but, forme du rapport court); demande un rapport de conclusions, pas de contenus bruts.
+- Garde ici: éditions délicates, décisions, tâches de 1-2 appels, ce qui dépend de cette conversation.`
 // Reminder texts already kept in full, per conversation loop.
 const seenContext = new Map<string, Set<string>>()
 // Memory ids already attached in this session.
@@ -507,7 +522,7 @@ async function ensure($: any): Promise<void> {
     }
     await $.command.register({
       name: 'eco',
-      description: 'econome: stats | style | effort | dedup | outils | jours | agents | compact | seuil | garder | compacte | audit | hide | show | mem | reset',
+      description: 'econome: stats | style | effort | dedup | outils | jours | agents | deleguer | echanges | compact | seuil | garder | compacte | audit | hide | show | mem | reset',
       argumentHint: 'stats|style|effort|outils|agents|audit|mem|reset',
     })
     await $.tool.register({
@@ -748,6 +763,7 @@ export const register: Register = on => {
     await $.store.set('sinceCompact', 0)
     seenContext.delete('main')
     attached.clear()
+    delegShown = false
     const removed = Math.max(0, Math.round((before - after) / 4))
     await $.store.set('compactInForce', removed)
     await bumpStats($, { compactions: 1, compactSavedTok: removed })
@@ -800,6 +816,12 @@ export const register: Register = on => {
     await ensure($)
     if (e.command || !e.text) return next(e)
     lastSimple = isSimple(e.text)
+    exchanges++
+    if (cfg.deleguer === 'auto' && !delegShown && exchanges >= cfg.echanges) {
+      delegShown = true
+      await bumpStats($, { delegNotices: 1 })
+      e = { ...e, context: [...(e.context ?? []), DELEG_NOTE] }
+    }
     await $.store.set('sinceCompact', (await getSince($)) + 1)
     const mems = await getMems($)
     const hits = best(mems, e.text, 3, 2).filter(m => !attached.has(m.id))
@@ -885,6 +907,18 @@ export const register: Register = on => {
       await saveCfg($, { ...cfg, [sub]: arg as OnOff })
       return { text: `${sub}: ${arg}. ${sub === 'outils' ? 'Effet au prochain fil (nouvelle session ou /clear).' : 'Effet immédiat.'}` }
     }
+    if (sub === 'deleguer') {
+      if (!['auto', 'off'].includes(arg)) return { text: `Délégation: ${cfg.deleguer} (après ${cfg.echanges} échanges; ${exchanges} dans cette session). Usage: /eco deleguer auto|off` }
+      await saveCfg($, { ...cfg, deleguer: arg as OnOff })
+      if (arg === 'off') delegShown = false
+      return { text: `Délégation: ${arg}. Effet au prochain message.` }
+    }
+    if (sub === 'echanges') {
+      const n = Number(arg)
+      if (!(n >= 3 && n <= 100)) return { text: `Échanges: ${cfg.echanges}. Usage: /eco echanges 3-100 (échanges avant de déléguer aux sous-agents)` }
+      await saveCfg($, { ...cfg, echanges: n })
+      return { text: `Délégation après ${n} échanges.` }
+    }
     if (sub === 'jours') {
       const n = Number(arg)
       if (!(n >= 1 && n <= 90)) return { text: `Jours: ${cfg.jours}. Usage: /eco jours 1-90 (outil inutilisé depuis N jours = chargé à la demande)` }
@@ -953,6 +987,7 @@ export const register: Register = on => {
         ...fmtMeter((MEASURE = await getMeter($))),
         `Outils chargés à la demande ce fil: ${deferredNow.size}${deferredNow.size ? ` (${[...deferredNow].slice(0, 12).join(', ')}${deferredNow.size > 12 ? '…' : ''})` : ''}`,
         `Sous-agents passés sur un modèle moins cher: ${st.agentsCheap}`,
+        `Délégation ${cfg.deleguer} (après ${cfg.echanges} échanges, ${exchanges} dans cette session): consigne donnée ${st.delegNotices ?? 0} fois`,
         `Sorties d'outils: ${st.cuts} coupées, ~${Math.round(st.cutChars / 4)} tokens évités`,
         `Total évité (sorties + rappels + contexte compacté non renvoyé): ~${Math.round((st.cutChars + st.dedupChars) / 4 + st.reuseTok)} tokens`,
         (() => {
